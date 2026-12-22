@@ -1,0 +1,11 @@
+/target/
+/dist/
+*.exe
+*.pdb
+*.WebView2/
+auth.json
+switch-pending
+switch-profiles/
+.env
+.env.*
+*.log

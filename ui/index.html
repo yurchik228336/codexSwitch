@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Codex Switch</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <div class="wrap flex">
+    <div class="brand"><svg viewBox="0 0 32 32" width="35" height="35"><rect width="32" height="32" fill="#65e5bd" rx="9"/><path d="M7.5 11h16L19 6.5m5.5 14.5h-16l4.5 4.5" stroke="#09201b" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Codex Switch</div>
+    <div id="demo"></div><div class="grow"></div>
+    <button class="icon" data-act="privacy" id="privacy" title="Скрыть адреса" aria-label="Скрыть адреса"></button>
+    <button class="icon" data-act="settings" title="Настройки" aria-label="Настройки" data-i="settings"></button>
+    <span class="divider"></span>
+    <button class="primary" data-act="add" data-i="plus">Добавить аккаунт</button>
+  </div>
+</header>
+<main><div class="wrap">
+    <div class="flex heading">
+      <h1>Аккаунты</h1><span id="count" class="count"></span>
+      <div class="grow"></div><span class="sub" id="last"></span>
+      <button class="border small" id="refresh" data-act="refresh" data-i="refresh" title="Обновить все лимиты (F5)">Обновить</button>
+    </div>
+    <div id="warning" hidden></div>
+    <div id="current"></div>
+    <div id="other" hidden>
+      <div class="flex toolbar">
+        <h2>Другие аккаунты</h2>
+        <div class="grow"></div>
+        <label id="searchBox" class="field" data-i="search"><input autocomplete="off" type="search" id="search" placeholder="Поиск аккаунта" aria-label="Поиск аккаунта"></label>
+        <label id="sortBox" class="field" data-i="sort"><select id="sort" aria-label="Сортировка"><option value="order">По добавлению</option><option value="left">По остатку</option><option value="time">По сбросу</option><option value="name">По имени</option></select></label>
+      </div>
+      <div id="list"></div>
+    </div>
+</div></main>
+<footer><div class="wrap flex"><span id="status"></span><div class="grow"></div><button id="interval" data-act="settings"></button></div></footer>
+<div id="menu" hidden></div>
+<dialog id="dialog"></dialog><div role="status" id="toast" hidden></div>
+<script>/*DEMO*/</script>
+<script>/*SCRIPT*/</script>
+</body></html>

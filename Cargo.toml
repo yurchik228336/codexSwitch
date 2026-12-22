@@ -1,0 +1,29 @@
+[package]
+name = "codex-switch"
+version = "1.1.0"
+edition = "2024"
+description = "Локальный менеджер аккаунтов Codex для Windows"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tao = "0.37"
+wry = "0.57"
+url = "2"
+toml = "1"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
+    "Win32_System_RemoteDesktop", "Win32_System_RestartManager",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+strip = true
+opt-level = 2
