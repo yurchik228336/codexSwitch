@@ -2,6 +2,11 @@
 const $=id=>document.getElementById(id);
 const esc=value=>String(value??'').replace(/[<>&"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const glyphs={
+  bell:'M5 10a7 7 0 0 1 14 0c0 3 1 5 2 7H3c1-2 2-4 2-7M10 20q2 3 4 0M12 2v1',
+  archive:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  upload:'M4 15v5h16v-5M12 15V3m-5 5 5-5 5 5',
+  download:'M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5',
+  cross:'M6 6l12 12M6 18 18 6',
   plus:'M12 5v14M5 12h14',arrow:'M6 18 18 6M7 6h11v11',
   refresh:'M20 6v5h-5M4 18v-5h5M4 9a8 8 0 0 1 14-3l2 5M20 15a8 8 0 0 1-14 3l-2-5',
   eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -47,6 +52,7 @@ const expired=w=>w.resetsAt&&w.resetsAt<=now();
 const preview=!!window.previewData;
 let rows=[],prefs={aliases:{},privacy:false,interval:5},busy='',activeRow=null,last=0,toastTimer,ready=false,expected='',autoTime=0;
 let queued=null,mainPending=false,resumeRefresh=0;
+let importPreview=null,expectedKey='';
 const dialog=$('dialog');
 const alias=r=>prefs.aliases[r.key]||'';
 function label(r){
@@ -72,8 +78,10 @@ const closeBtn=button('close','Отмена','');
 const cancelBtn=button('cancel','Отменить');
 function updateHeader(){
   $('refresh').disabled=!!busy;
+  $('transfer').disabled=$('bell').disabled=!!busy;
+  $('bell').classList.toggle('on',!!prefs.alerts?.enabled);
   document.body.classList.toggle('busy',!!busy&&busy!=='refresh');
-  $('count').textContent=ready?rows.length:'…';
+  $('count').textContent=ready?rows.length+(prefs.pending?.length||0):'…';
   $('last').textContent=busy==='refresh'?'Получаем лимиты…':last?'Обновлено в '+tm(last):'';
   const vis=prefs.privacy?'Показать адреса':'Скрыть адреса';
   $('privacy').title=vis;
@@ -82,7 +90,7 @@ function updateHeader(){
   const minutes=prefs.interval??5;
   $('interval').innerHTML=icon('refresh',14)+(minutes?'Автообновление · '+minutes+' мин':'Автообновление выключено');
   const error=!$('warning').hidden||rows.some(r=>r.error);
-  const status=busy?'Запрос к Codex…':error?'Некоторые данные недоступны':!rows.length?'Нет подключённых аккаунтов':preview?'Демонстрационные данные':'Подключено к Codex';
+  const status=['import','export','confirmImport'].includes(busy)?'Перенос аккаунтов…':busy?'Запрос к Codex…':error?'Некоторые данные недоступны':!rows.length?'Нет подключённых аккаунтов':preview?'Демонстрационные данные':'Подключено к Codex';
   $('status').innerHTML='<span class="dot '+(!busy&&!error&&rows.length?'online':'')+'"></span>'+status;
 }
 function person(r){
@@ -143,6 +151,8 @@ function render(){
   const live=rows.find(r=>r.slot==='main');
   if(!mainPending)$('current').innerHTML=live?hero(live):'<section class="empty welcome"><div class="bigicon">'+icon('user',25)+'</div><h2>'+(rows.length?'В Codex не выбран аккаунт':'Подключите первый аккаунт')+'</h2><p>'+(rows.length?'Выберите нужный профиль ниже.':'Войдите через ChatGPT, чтобы видеть остатки лимитов и время их сброса.')+'</p>'+button('add','Добавить аккаунт','primary','plus')+'</section>';
   renderList();
+  renderPending();
+  if(!live&&!rows.length&&prefs.pending?.length)$('current').innerHTML='';
 }
 function tick(){
   const t=now();
@@ -187,6 +197,7 @@ function request(op,extra={}){
 function simulate(a){
   if(a.op!==busy)return;
   if(a.op==='settings')Object.assign(prefs,{privacy:a.privacy,interval:a.interval});
+  if(a.op==='alerts')prefs.alerts=a.alerts;
   if(a.op==='rename')prefs.aliases[a.key]=a.label;
   if(a.op==='switch'){
     const other=rows.find(r=>r.slot===a.slot),main=rows.find(r=>r.slot==='main');
@@ -214,6 +225,12 @@ function clearLoginLink(){
   if(field){field.value='';dialog.replaceChildren()}
 }
 window.deliver=data=>{
+  if(data.event==='notice'){
+    if(data.message)showToast(data.message);
+    if(data.refresh&&(prefs.interval??5)>0)resumeRefresh=now()+4;
+    return;
+  }
+  if(data.event==='importPreview'){importPreview=data;return}
   if(data.event==='loginLink'){
     if(busy==='add'&&dialog.open)showLoginLink(data.url,data.deadline);
     return;
@@ -268,7 +285,10 @@ window.deliver=data=>{
   if(op==='add'&&expected&&!data.error&&data.note==='Вход завершён'&&!rows.some(r=>!prior.has(r.slot)&&r.email.toLowerCase()===expected.toLowerCase())){
     problem='Проверьте адрес добавленного аккаунта. Браузер мог выбрать другой профиль.';
   }
-  expected='';
+  if(op==='add'&&expectedKey&&!data.error&&prefs.pending?.some(e=>e.key===expectedKey)){
+    problem='Вход выполнен в другой профиль или рабочее пространство. Импортированный профиль остался в списке для входа.';
+  }
+  expected='';expectedKey='';
   if(op==='add'||op==='switch'||op==='remove'||rows.length<3)$('search').value='';
   if(op==='switch')document.querySelector('main').scrollTop=0;
   if(problem&&problem!=='Операция отменена.'){
@@ -277,6 +297,9 @@ window.deliver=data=>{
     document.querySelector('main').scrollTop=0;
   }else if(data.note){showToast(data.note)}
   render();
+  if(op==='import'&&importPreview&&!problem)previewImport(importPreview);
+  importPreview=null;
+  if(op==='confirmImport'&&!problem&&prefs.pending?.length)$('pending').scrollIntoView({block:'start'});
 };
 function accountMenu(btn){
   const box=btn.getBoundingClientRect();
@@ -307,10 +330,106 @@ function confirmSwitch(r){
   modal('Переключить аккаунт?', '<p>В основном Codex будет выбран профиль <b>'+esc(label(r))+'</b>. История и настройки сохранятся.</p><p>Менеджер автоматически закроет настольный Codex. Сохраните работу и дождитесь завершения важных задач.</p><label class="check"><input id="launch" type="checkbox" checked>Открыть Codex после переключения</label>',
     closeBtn+button('activate','Переключить','primary','swap'));
 }
+function pendingName(e,i){
+  const fallback='Профиль '+(i+1);
+  return prefs.privacy?fallback:e.alias||e.email||e.workspace||fallback;
+}
+function renderPending(){
+  const entries=prefs.pending||[];
+  $('pending').hidden=!entries.length;
+  $('pending').innerHTML=entries.length?
+    '<div class="flex toolbar"><h2>Ожидают входа</h2><span class="count">'+entries.length+'</span></div>'+
+    entries.map((e,i)=>{
+      const name=pendingName(e,i);
+      const detail=prefs.privacy?'':[e.email,e.workspace].filter(s=>s&&s!==name).join(' · ');
+      return '<article class="waiting flex"><div class="bigicon">'+icon('user',19)+'</div><div class="grow ellipsis"><div class="who">'+esc(name)+'</div><div class="sub ellipsis">'+esc(detail||'Войдите через ChatGPT')+'</div></div>'+
+        '<button class="border small" data-act="connect" data-key="'+esc(e.key)+'">'+icon('arrow',15)+'Получить ссылку</button>'+
+        '<button class="icon" aria-label="Убрать из списка" title="Убрать из списка" data-act="forget" data-key="'+esc(e.key)+'">'+icon('cross')+'</button></article>';
+    }).join(''):'';
+}
+function transferDialog(){
+  const n=new Set([...rows,...(prefs.pending||[])].map(e=>e.key).filter(Boolean)).size;
+  const choice=(op,pic,title,hint)=>'<button class="choice" data-act="'+op+'"><span class="bigicon">'+icon(pic,21)+'</span><span>'+title+'<small>'+hint+'</small></span>'+icon('arrow',16)+'</button>';
+  modal('Перенос аккаунтов',
+    '<p>Один файл <b>.codexswitch</b> для всех профилей, их имён, рабочих пространств и правил уведомлений.</p>'+
+    choice('export','download','Экспортировать все аккаунты','Всего профилей: '+n)+
+    choice('import','upload','Импортировать из файла','Проверить содержимое перед добавлением')+
+    '<p class="sub" id="transferInfo">Файл содержит адреса почты в открытом виде. Пароли и сеансы входа не сохраняются. На новом компьютере потребуется вход через ChatGPT.</p>',button('close','Закрыть'));
+}
+function previewImport(p){
+  const stat=(value,title)=>'<div><strong>'+esc(value)+'</strong>'+title+'</div>';
+  modal('Импорт аккаунтов','<div class="stats">'+stat(p.total,'В файле')+stat(p.added,'Добавится')+stat(p.skipped,'Уже есть')+'</div>'+
+    '<p>Текущий аккаунт и сохранённые имена останутся без изменений.'+(p.named?' Будет добавлено имён: '+esc(p.named)+'.':'')+
+    (p.added?' Для новых профилей нажмите «Получить ссылку» в разделе «Ожидают входа».':'')+'</p>'+
+    '<label class="check"><input id="restore" type="checkbox">Заменить мои правила уведомлений</label>'+
+    '<p class="sub">В файле уведомления '+(p.enabled?'включены':'выключены')+'. По умолчанию сохранятся ваши настройки.</p>',
+    closeBtn+button('confirmImport','Импортировать','primary','upload'));
+}
+function timeValue(t){
+  return [Math.floor(t/60),t%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+function minutesOfDay(value){
+  if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value))return null;
+  const [h,m]=value.split(':').map(Number);
+  return h*60+m;
+}
+function alertsDialog(){
+  const r={short:true,weekly:true,atReset:true,scope:'all',selected:[],...prefs.alerts};
+  const check=(id,title,checked=r[id])=>'<label class="check"><input type="checkbox" id="'+id+'" '+(checked?'checked':'')+'>'+title+'</label>';
+  const numeric=(id,title,on,value,max,unit)=>'<div class="flex option">'+check(id,title,on)+'<input class="text" type="number" aria-label="'+title+'" id="'+id+'Value" min="'+(id==='lead'?1:0)+'" max="'+max+'" value="'+value+'"><span>'+unit+'</span></div>';
+  const people=new Map(rows.filter(e=>e.key).map(e=>[e.key,prefs.privacy?label(e):[label(e),e.workspace].filter(Boolean).join(' · ')]));
+  (prefs.pending||[]).forEach((e,i)=>people.set(e.key,pendingName(e,i)+' · Ожидает входа'));
+  const selected=new Set(r.selected);
+  const items=Array.from(people,([key,name])=>'<label class="check"><input type="checkbox" value="'+esc(key)+'" '+(selected.has(key)?'checked':'')+'><span class="ellipsis">'+esc(name)+'</span></label>').join('');
+  const quiet=r.quiet||[1320,480];
+  modal('Уведомления о лимитах',
+    '<div id="rules"><div class="flex switches">'+check('enabled','Уведомления Windows')+check('sound','Со звуком')+'</div>'+
+    '<div class="flex scope"><label for="scope">Аккаунты</label><select class="text" id="scope"><option value="all">Все аккаунты</option><option value="active">Только активный</option><option value="selected">Выбрать вручную</option></select></div>'+
+    '<div id="chosen">'+(items||'Сначала добавьте аккаунт')+'</div>'+
+    '<div class="flex periods">'+check('short','5 часов')+check('weekly','Неделя')+check('other','Другие периоды')+'</div>'+
+    '<section><h3>Когда уведомлять</h3>'+
+    check('atReset','В момент планового сброса')+check('increase','Когда доступный остаток вырос')+
+    numeric('lead','Напомнить до сброса за',r.lead>0,r.lead||15,1440,'мин')+
+    numeric('low','Осталось не больше',r.low!=null,r.low??10,99,'%')+'</section>'+
+    '<div class="flex silence">'+check('quiet','Тихие часы',!!r.quiet)+'<input id="from" class="text" type="time" aria-label="Начало тихих часов" value="'+timeValue(quiet[0])+'"> — <input id="to" class="text" type="time" aria-label="Конец тихих часов" value="'+timeValue(quiet[1])+'"></div>'+
+    '<p class="sub" id="testStatus">Оставьте приложение открытым или сверните его. Остаток проверяется при обновлении данных'+((prefs.interval??5)?'.':' вручную.')+'</p>'+
+    '<div class="hint" id="ruleError" role="alert" hidden></div></div>',
+    button('testNotice','Проверить','border','bell')+closeBtn+button('saveAlerts','Сохранить','primary'));
+  $('scope').value=r.scope;
+  const sync=()=>{
+    $('chosen').hidden=$('scope').value!=='selected';
+    for(const id of ['lead','low'])$(id+'Value').disabled=!$(id).checked;
+    $('from').disabled=$('to').disabled=!$('quiet').checked;
+    $('ruleError').hidden=true;
+  };
+  $('rules').onchange=sync;
+  sync();
+  dialog.scrollTop=0;
+}
+function saveAlerts(){
+  const checked=id=>$(id).checked;
+  const warn=msg=>{$('ruleError').hidden=false;$('ruleError').textContent=msg;$('ruleError').scrollIntoView({block:'nearest'})};
+  const scope=$('scope').value;
+  const selected=Array.from(document.querySelectorAll('#chosen input:checked'),el=>el.value);
+  const lead=checked('lead')?$('leadValue').valueAsNumber:0;
+  const low=checked('low')?$('lowValue').valueAsNumber:null;
+  const quiet=checked('quiet')?[minutesOfDay($('from').value),minutesOfDay($('to').value)]:null;
+  const alerts={scope,selected,lead,low,quiet};
+  for(const id of ['enabled','sound','short','weekly','other','atReset','increase'])alerts[id]=checked(id);
+  if(checked('lead')&&(!Number.isInteger(lead)||lead<1||lead>1440))return warn('Укажите от 1 до 1440 минут.');
+  if(low!==null&&(!Number.isInteger(low)||low<0||low>99))return warn('Укажите остаток от 0 до 99%.');
+  if(quiet&&(quiet.includes(null)||quiet[0]===quiet[1]))return warn('Укажите разное время начала и конца тихих часов.');
+  if(alerts.enabled){
+    if(scope==='selected'&&!selected.length)return warn('Выберите хотя бы один аккаунт.');
+    if(!alerts.short&&!alerts.weekly&&!alerts.other)return warn('Выберите хотя бы один период.');
+    if(!alerts.atReset&&!alerts.increase&&!lead&&low===null)return warn('Выберите хотя бы одно событие.');
+  }
+  request('alerts',{alerts});
+}
 function settings(){
   modal('Настройки','<label for="minutes">Обновлять лимиты</label><select class="text" id="minutes">'+[1,5,15,30,0].map(t=>'<option value="'+t+'">'+(t?t===1?'Каждую минуту':'Каждые '+t+' минут':'Только вручную')+'</option>').join('')+
     '</select><label class="check"><input type="checkbox" id="hide" '+(prefs.privacy?'checked':'')+'>Скрыть имена и адреса</label><p class="sub">Данные об остатке запрашиваются через Codex. Время сброса указано по местному времени.</p>',
-    closeBtn+button('save','Сохранить','primary'));
+    button('alerts','Уведомления','border','bell')+closeBtn+button('save','Сохранить','primary'));
   $('minutes').value=prefs.interval??5;
 }
 function details(r){
@@ -342,6 +461,29 @@ function dispatch(act,btn){
   const r=activeRow;
   const info=r?{slot:r.slot,key:r.key}:{};
   switch(act){
+    case 'transfer':transferDialog();break;
+    case 'export':case 'import':
+      if(preview){$('transferInfo').textContent='В деморежиме операции с файлами отключены.';break}
+      request(act);break;
+    case 'confirmImport':request('confirmImport',{restore:$('restore').checked});break;
+    case 'connect':{
+      const entry=prefs.pending.find(e=>e.key===btn.dataset.key);
+      if(entry){expected=entry.email;expectedKey=entry.key;request('add')}
+      break;
+    }
+    case 'forget':{
+      const key=btn.dataset.key;
+      modal('Убрать профиль?','<p>Запись исчезнет из списка ожидающих входа. Исходный файл сохранится.</p>',closeBtn+button('forgetConfirmed','Убрать','danger'));
+      dialog.querySelector('[data-act=forgetConfirmed]').dataset.key=key;
+      break;
+    }
+    case 'forgetConfirmed':request('forget',{key:btn.dataset.key});break;
+    case 'alerts':alertsDialog();break;
+    case 'saveAlerts':saveAlerts();break;
+    case 'testNotice':
+      if(!preview)window.ipc.postMessage(JSON.stringify({op:'testNotice',sound:$('sound').checked}));
+      $('testStatus').textContent=preview?'Деморежим. Уведомления Windows отключены.':'Проверьте уведомления Windows и режим «Не беспокоить».';
+      break;
     case 'menu':accountMenu(btn);break;
     case 'details':details(r);break;
     case 'refresh':case 'open':request(act);break;
@@ -374,7 +516,7 @@ function dispatch(act,btn){
   }
 }
 function init(){
-  document.querySelectorAll('[data-i]').forEach(e=>e.insertAdjacentHTML('afterbegin',icon(e.dataset.i,e.dataset.i==='settings'?19:16)));
+  document.querySelectorAll('[data-i]').forEach(e=>e.insertAdjacentHTML('afterbegin',icon(e.dataset.i,e.classList.contains('icon')?19:16)));
   $('sort').onchange=renderList;
   $('search').oninput=renderList;
   const hideMenu=()=>$('menu').hidden=true;

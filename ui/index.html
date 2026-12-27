@@ -12,6 +12,8 @@
   <div class="wrap flex">
     <div class="brand"><svg viewBox="0 0 32 32" width="35" height="35"><rect width="32" height="32" fill="#65e5bd" rx="9"/><path d="M7.5 11h16L19 6.5m5.5 14.5h-16l4.5 4.5" stroke="#09201b" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Codex Switch</div>
     <div id="demo"></div><div class="grow"></div>
+    <button class="icon" data-act="transfer" id="transfer" title="Экспорт и импорт аккаунтов" aria-label="Экспорт и импорт аккаунтов" data-i="archive"></button>
+    <button class="icon" data-act="alerts" id="bell" title="Уведомления о лимитах" aria-label="Уведомления о лимитах" data-i="bell"></button>
     <button class="icon" data-act="privacy" id="privacy" title="Скрыть адреса" aria-label="Скрыть адреса"></button>
     <button class="icon" data-act="settings" title="Настройки" aria-label="Настройки" data-i="settings"></button>
     <span class="divider"></span>
@@ -35,6 +37,7 @@
       </div>
       <div id="list"></div>
     </div>
+    <section id="pending" hidden></section>
 </div></main>
 <footer><div class="wrap flex"><span id="status"></span><div class="grow"></div><button id="interval" data-act="settings"></button></div></footer>
 <div id="menu" hidden></div>

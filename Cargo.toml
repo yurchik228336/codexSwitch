@@ -1,6 +1,6 @@
 [package]
 name = "codex-switch"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "Локальный менеджер аккаунтов Codex для Windows"
 
@@ -16,6 +16,8 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Threading", "Win32_UI_WindowsAndMessaging",
     "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
     "Win32_System_RemoteDesktop", "Win32_System_RestartManager",
+    "Win32_UI_Controls_Dialogs", "Win32_UI_Shell",
+    "Win32_System_LibraryLoader", "Win32_System_SystemInformation",
 ] }
 
 [build-dependencies]

@@ -4,7 +4,7 @@
 
 Codex Switch is a portable Windows x64 app for switching between your own OpenAI Codex accounts. See the remaining **5-hour and weekly limits**, compare reset times across accounts, then switch the profile used by Codex Desktop and the CLI.
 
-**Менеджер аккаунтов Codex для Windows** с тёмной темой, таймерами сброса лимитов и автоматическим перезапуском Codex. Интерфейс на русском языке.
+**Менеджер аккаунтов Codex для Windows** с тёмной темой, экспортом и импортом профилей, уведомлениями о сбросе лимитов и автоматическим перезапуском Codex. Интерфейс на русском языке.
 
 ![Codex Switch in dark mode showing four demo accounts with remaining Codex usage limits and reset timers](docs/codex-switch-windows.png)
 
@@ -27,8 +27,24 @@ The Windows executable is unsigned. Compare the output of `Get-FileHash .\CodexS
 | Reset timers | Show time remaining. Hover over a bar for the exact local date and time. After a deadline passes, the app waits for fresh data before showing a new balance. |
 | **F5** and settings | Refresh now or select a 1, 5, 15 or 30 minute interval. The default is five minutes. Automatic refresh can be disabled. |
 | Search and sort | Filter by email, workspace or alias. Sort by remaining capacity or next reset. |
+| Archive icon | Export your account list to one file or preview an import. |
+| Bell icon | Set Windows notifications for limit resets, increased capacity and low balances. |
 | Eye icon | Hide names and email addresses on the dashboard for screen sharing. |
 | **…** | Inspect additional limits, set a local alias or sign out of an inactive profile. |
+
+## Account export and import
+
+Select the archive icon → **Экспортировать все аккаунты**. A single `.codexswitch` file contains all recognized profiles, including pending ones, with their identifiers, email addresses, workspace names, local aliases and alert rules. **Keep the file private.** It contains plain text even when the eye icon hides names. It excludes passwords, 2FA secrets, tokens and sessions.
+
+On the destination PC choose **Импортировать из файла**, check the counts and confirm. Existing sessions and aliases stay in place. Duplicate profiles are skipped and missing local names are filled in. Restoring alert rules is optional and replaces the local rules. New entries appear under **Ожидают входа**. Choose **Получить ссылку** for each one and sign in with the corresponding ChatGPT account and workspace. Limits become available after sign-in.
+
+## Codex limit notifications
+
+Click the bell to enable alerts for all, active or selected profiles. Choose 5-hour, weekly or other windows. Get a reminder 1–1,440 minutes before a scheduled reset, at reset time, when the available balance goes up, or when it reaches a threshold of 0–99%. You can also enable sound, set local quiet hours across midnight and send a test notification.
+
+Keep Codex Switch open or minimized. Scheduled alerts use the last known reset time. Balance changes require fresh data, so enable automatic refresh or press **F5**. Quiet hours suppress alerts without replaying them later. Windows notification settings can also silence alerts.
+
+![Windows notification settings for Codex reset reminders, low balances and quiet hours](docs/limit-alerts.png)
 
 ## How switching works
 
@@ -58,7 +74,7 @@ node tests/ui.cjs
 .\dist\CodexSwitch.exe --smoke-test
 ```
 
-The portable build links the C runtime statically. The smoke test opens a hidden WebView2 window and exercises the switch dialog with synthetic accounts. [Third-party notices](THIRD-PARTY-NOTICES.txt) list dependency licenses.
+The portable build links the C runtime statically. The smoke test uses synthetic accounts in a hidden WebView2 window to exercise switching, import preview, privacy and alert settings. [Third-party notices](THIRD-PARTY-NOTICES.txt) list dependency licenses.
 
 ## Related projects
 

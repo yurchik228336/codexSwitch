@@ -1,7 +1,10 @@
 use crate::{
-    Result, codex, desktop,
+    Result,
+    alerts::Rules,
+    codex, desktop,
     platform::{move_new, regular},
     stopped,
+    transfer::Entry,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +32,8 @@ pub struct Settings {
     pub aliases: BTreeMap<String, String>,
     pub privacy: bool,
     pub interval: Option<u32>,
+    pub alerts: Rules,
+    pub pending: Vec<Entry>,
 }
 
 pub struct Profiles {

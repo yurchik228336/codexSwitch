@@ -82,3 +82,30 @@ test('Switch preempts a refresh, uses the selected account and shows the shutdow
   ctx.window.deliver({event:'switching'});
   assert.doesNotMatch(dialog.innerHTML,/data-act="cancel"/);
 });
+
+test('Quiet hours support midnight and reject incomplete times',()=>{
+  for(const time of [0,1,480,1320,1439])assert.equal(ui.minutesOfDay(ui.timeValue(time)),time);
+  for(const time of ['', '24:00', '11:60', '9:'])assert.equal(ui.minutesOfDay(time),null);
+});
+test('Imported text is escaped and masked in private mode',()=>{
+  const pending={};
+  const ctx={document:{getElementById:()=>pending},window:{}};
+  vm.runInNewContext(code.replace(/init\(\);$/, `
+    prefs.pending=[{alias:'<em>Sample</em>',workspace:'A & B',email:'n@example.org',key:'aaaaaaaaaaaaaaaa'}];
+    renderPending();
+  `),ctx);
+  assert.match(pending.innerHTML,/&lt;em&gt;Sample/);
+  assert.match(pending.innerHTML,/A &amp; B/);
+  assert.doesNotMatch(pending.innerHTML,/<em>/);
+  vm.runInNewContext('prefs.privacy=true;renderPending()',ctx);
+  assert.doesNotMatch(pending.innerHTML,/Sample|example.org|A &amp; B/);
+});
+test('A scheduled notice preserves the active dialog and manual refresh setting',()=>{
+  const ctx={window:{},document:{getElementById:()=>({})}};
+  vm.runInNewContext(code.replace(/init\(\);$/, "busy='add';prefs.interval=0;"),ctx);
+  ctx.window.deliver({event:'notice',refresh:true});
+  assert.equal(vm.runInNewContext('resumeRefresh',ctx),0);
+  vm.runInNewContext('prefs.interval=5',ctx);
+  ctx.window.deliver({event:'notice',refresh:true});
+  assert.ok(vm.runInNewContext("resumeRefresh>=now() && busy==='add'",ctx));
+});

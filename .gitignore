@@ -9,3 +9,4 @@ switch-profiles/
 .env
 .env.*
 *.log
+*.codexswitch
