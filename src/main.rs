@@ -166,6 +166,22 @@ impl Manager {
                 self.p.save(prefs)?;
                 return Ok("Настройки уведомлений сохранены".into());
             }
+            "discardBroken" => {
+                if !self.accounts.iter().any(|r| {
+                    r.slot != "main" && r.slot == a.slot && r.who.key == a.key && r.error.is_some()
+                }) {
+                    return Err("Состояние профиля изменилось. Обновите список.".into());
+                }
+                self.p.discard_broken(&a.slot)?;
+                self.accounts.retain(|r| r.slot != a.slot);
+                if !a.key.is_empty()
+                    && !self.accounts.iter().any(|r| r.who.key == a.key)
+                    && prefs.alerts.deselect(&a.key)
+                {
+                    self.p.save(prefs)?;
+                }
+                return Ok("Профиль удалён из менеджера".into());
+            }
             "forget" => {
                 prefs.pending.retain(|entry| entry.key != a.key);
                 prefs.alerts.deselect(&a.key);

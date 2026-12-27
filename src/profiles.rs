@@ -91,6 +91,20 @@ impl Profiles {
         }
         Err("Профиль не найден. Обновите список.".into())
     }
+    pub fn discard_broken(&self, slot: &str) -> Result<()> {
+        if !valid(slot) || !regular(&self.root, true)? {
+            return Err("Удалять можно только дополнительные профили.".into());
+        }
+        let dir = self.directory(slot)?;
+        if regular(&dir.join(PENDING), false)? {
+            return Err("Сначала завершите восстановление после переключения.".into());
+        }
+        let auth = dir.join(AUTH);
+        if regular(&auth, false)? {
+            fs::remove_file(auth).map_err(|_| "Не удалось удалить локальные данные входа.")?;
+        }
+        Ok(())
+    }
     pub fn slots(&self) -> Result<Vec<String>> {
         let mut list = vec!["main".into()];
         for e in fs::read_dir(&self.root).map_err(|_| "Не удалось открыть список профилей.")?

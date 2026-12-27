@@ -203,7 +203,7 @@ function simulate(a){
     const other=rows.find(r=>r.slot===a.slot),main=rows.find(r=>r.slot==='main');
     main.slot=other.slot;other.slot='main';rows=[other,...rows.filter(r=>r!==other)];
   }
-  if(a.op==='remove')rows=rows.filter(r=>r.slot!==a.slot);
+  if(a.op==='remove'||a.op==='discardBroken')rows=rows.filter(r=>r.slot!==a.slot);
   window.deliver({event:'state',rows,prefs,note:['open','add'].includes(a.op)?'В деморежиме вход и запуск отключены':''});
 }
 function showLoginLink(url,deadline){
@@ -289,7 +289,7 @@ window.deliver=data=>{
     problem='Вход выполнен в другой профиль или рабочее пространство. Импортированный профиль остался в списке для входа.';
   }
   expected='';expectedKey='';
-  if(op==='add'||op==='switch'||op==='remove'||rows.length<3)$('search').value='';
+  if(op==='add'||op==='switch'||op==='remove'||op==='discardBroken'||rows.length<3)$('search').value='';
   if(op==='switch')document.querySelector('main').scrollTop=0;
   if(problem&&problem!=='Операция отменена.'){
     $('warning').textContent=problem;
@@ -305,7 +305,8 @@ function accountMenu(btn){
   const box=btn.getBoundingClientRect();
   const m=$('menu');
   m.innerHTML=button('details','Все лимиты','','chart')+(activeRow.key?button('rename','Переименовать','','edit'):'')+
-    (activeRow.slot!=='main'&&activeRow.key?button('remove','Выйти из аккаунта','danger','remove'):'');
+    (activeRow.slot!=='main'&&activeRow.key?button('remove','Выйти из аккаунта','danger','remove'):'')+
+    (activeRow.slot!=='main'&&activeRow.error?button('discard','Удалить профиль','danger','cross'):'');
   m.hidden=false;
   m.style.left=(box.right-m.offsetWidth)+'px';
   m.style.top=(box.bottom+m.offsetHeight+6>innerHeight?box.top-m.offsetHeight-3:box.bottom+3)+'px';
@@ -511,6 +512,8 @@ function dispatch(act,btn){
       $('label').value=alias(r);$('label').select();break;
     case 'named':request('rename',{...info,label:$('label').value.trim()});break;
     case 'remove':modal('Выйти из аккаунта?','<p>Codex завершит вход в отдельном профиле <b>'+esc(label(r))+'</b>. Чтобы добавить его снова, потребуется вход через браузер. Текущий аккаунт останется активным.</p>',closeBtn+button('logout','Выйти','danger'));break;
+    case 'discard':modal('Удалить профиль?','<p>Профиль <b>'+esc(label(r))+'</b> исчезнет из менеджера. Его локальные данные входа будут удалены. Для повторного добавления потребуется войти заново.</p><p>Аккаунт ChatGPT и текущий профиль Codex сохранятся.</p>',closeBtn+button('discardBroken','Удалить','danger'));break;
+    case 'discardBroken':request('discardBroken',info);break;
     case 'logout':request('remove',info);break;
     case 'clear':$('search').value='';renderList();break;
   }
