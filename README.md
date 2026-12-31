@@ -57,6 +57,10 @@ The Rust application uses the installed [Codex App Server](https://learn.chatgpt
 
 ## Troubleshooting
 
+**Open the debug log.** Reproduce the problem, then choose **Настройки → Открыть журнал**. If the window fails to open, paste `%LOCALAPPDATA%\CodexSwitch\debug.log` into File Explorer. The app records UTC time, version, thread number, operation names, retries and Windows error codes locally. It excludes emails, account identifiers, paths, login links, tokens and server responses. The log rolls over at 512 KiB and keeps one previous file, `debug.previous.log`. Nothing is uploaded automatically.
+
+**Windows reports access denied (os error 5).** Codex Switch retries short-lived access failures when starting the App Server or moving a profile. If the message names the App Server, finish any pending Codex update and press **F5** to detect the installed CLI again. If it names a profile file, close Codex Desktop and CLI sessions, check that your Windows account can modify the Codex home and its `switch-profiles` directory, then press **F5**. Leave `auth.json` and `switch-pending` in place for recovery.
+
 **Limits are missing.** Check that you signed in with ChatGPT and that Codex can reach the network. Press **F5**. API keys do not provide the ChatGPT quota display.
 
 **The switch is waiting.** Check Codex for an exit prompt, quit the desktop app from its menu, and finish any remaining Codex CLI or editor sessions. Do not run a second account switcher concurrently.

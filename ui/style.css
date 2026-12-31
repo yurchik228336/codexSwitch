@@ -17,7 +17,7 @@ button{border:none;background:none;justify-content:center;white-space:nowrap;lin
 button:hover{background:#ffffff0b}
 button:active{transform:translateY(1px)}
 button:focus-visible,.field:focus-within,input.text:focus{outline:2px solid #67e4bd91;outline-offset:2px}
-button:disabled,body.busy [data-act]:not([data-act=cancel],[data-act=copyLink]){opacity:.55;pointer-events:none}
+button:disabled,body.busy [data-act]:not([data-act=cancel],[data-act=copyLink],[data-act=openLog]){opacity:.55;pointer-events:none}
 button.primary{background:var(--mint);color:#08251d;font-weight:650;padding:0 17px}
 .primary:hover{background:#87f0d0}
 .icon{color:#adb5bf;width:34px;padding:0;height:34px}
@@ -119,6 +119,7 @@ dialog .limits{margin:8px 0 18px;display:flex;flex-direction:column}
 dialog .limit{width:100%}
 dialog h3{margin-top:14px;font-size:15px}
 dialog .sub{font-size:12px;margin:9px 0 0}
+.diagnostics{margin-top:18px;padding-top:16px;border-top:1px solid #343943;font-size:13px}
 .loginLink{user-select:text;font:13px Consolas,monospace;color:#c0e8df}
 .loginWait{margin-top:18px;font-size:13px;color:var(--soft)}
 .loginWait strong{margin-left:auto;color:var(--mint)}

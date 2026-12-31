@@ -2,6 +2,7 @@
 mod alerts;
 mod codex;
 mod desktop;
+mod diagnostics;
 mod native;
 mod platform;
 mod profiles;
@@ -64,7 +65,7 @@ enum Signal {
     Test(bool),
 }
 
-fn load_slot(cli: &Path, home: &Path, slot: &str, stop: &AtomicBool) -> Option<Account> {
+fn load_slot(cli: &platform::Cli, home: &Path, slot: &str, stop: &AtomicBool) -> Option<Account> {
     match codex::inspect(cli, home, slot, stop) {
         Ok(Some(a)) => Some(a),
         Ok(None) if slot == "main" => None,
@@ -72,14 +73,17 @@ fn load_slot(cli: &Path, home: &Path, slot: &str, stop: &AtomicBool) -> Option<A
             slot.to_owned(),
             "Требуется повторный вход.".into(),
         )),
-        Err(e) => Some(Account::unavailable(slot.to_owned(), e)),
+        Err(e) => {
+            diagnostics::event("profile.inspect.failed");
+            Some(Account::unavailable(slot.to_owned(), e))
+        }
     }
 }
 
 // Fill free worker slots immediately, even when one account is taking longer.
 // Only the manager thread commits results and talks to the WebView.
 fn refresh(
-    cli: &Path,
+    cli: &platform::Cli,
     p: &Profiles,
     accounts: &mut Vec<Account>,
     stop: &AtomicBool,
@@ -145,7 +149,6 @@ fn apply_switch(rows: &mut [Account], slot: &str, verified: codex::Identity) {
 }
 
 struct Manager {
-    cli: Option<PathBuf>,
     p: Profiles,
     accounts: Vec<Account>,
     owner: isize,
@@ -254,10 +257,9 @@ impl Manager {
             self.p.save(prefs)?;
             return Ok("Имя сохранено".into());
         }
-        if self.cli.as_ref().is_none_or(|p| !p.is_file()) {
-            self.cli = Some(platform::find_codex()?)
-        }
-        let cli = self.cli.as_deref().unwrap();
+        // Store updates can leave an old executable visible but inaccessible.
+        // Resolve once per action and share that selection across its workers.
+        let cli = &platform::find_codex()?;
         match a.op.as_str() {
             "refresh" => {
                 self.loaded = false;
@@ -324,6 +326,7 @@ impl Manager {
 
 fn main() {
     if let Err(e) = start() {
+        diagnostics::event("app.start.failed");
         if env::args_os().any(|a| a == "--smoke-test") {
             std::process::exit(1)
         }
@@ -336,6 +339,8 @@ fn start() -> Result<()> {
     let profiles = if demo {
         None
     } else {
+        diagnostics::init();
+        diagnostics::event("profiles.open");
         Some(Profiles::new(profiles::home()?)?)
     };
     let mut scheduler = alerts::Scheduler::new(
@@ -360,6 +365,7 @@ fn start() -> Result<()> {
         .with_inner_size(LogicalSize::new(1090., 768.))
         .with_min_inner_size(LogicalSize::new(740., 550.))
         .build(&event_loop)
+        .inspect_err(|_| diagnostics::event("window.create.failed"))
         .map_err(|e| e.to_string())?;
     let proxy = event_loop.create_proxy();
     let owner = window.hwnd();
@@ -373,7 +379,6 @@ fn start() -> Result<()> {
     thread::spawn(move || {
         let Some(p) = profiles else { return };
         let mut manager = Manager {
-            cli: None,
             p,
             accounts: vec![],
             owner,
@@ -384,10 +389,19 @@ fn start() -> Result<()> {
             let _ = proxy.send_event(Signal::Ui(v.to_string()));
         };
         for a in rx {
+            diagnostics::action(&a.op);
             if a.op == "refresh" {
                 emit(json!({"event":"prefs","prefs":manager.p.prefs}))
             }
             let status = manager.run(a, &abort, &emit);
+            diagnostics::event(match &status {
+                Err(e) if e == CANCEL => "action.cancelled",
+                Err(_) => "action.failed",
+                Ok(_) if manager.accounts.iter().any(|a| a.error.is_some()) => {
+                    "action.done_with_profile_errors"
+                }
+                Ok(_) => "action.done",
+            });
             let (msg, error) = match status {
                 Ok(s) => (s, false),
                 Err(s) => (s, true),
@@ -407,7 +421,9 @@ fn start() -> Result<()> {
     let mut data = PathBuf::from(env::var_os("LOCALAPPDATA").ok_or("Нет папки LocalAppData.")?)
         .join("CodexSwitch");
     data.push(if demo { "Preview" } else { "WebView" });
-    fs::create_dir_all(&data).map_err(|_| "Не удалось создать каталог WebView2.")?;
+    fs::create_dir_all(&data)
+        .inspect_err(|e| diagnostics::failure("webview.directory.failed", e))
+        .map_err(|_| "Не удалось создать каталог WebView2.")?;
     let mut context = WebContext::new(Some(data));
     let mut html = include_str!("../ui/index.html")
         .replace("/*STYLE*/", include_str!("../ui/style.css"))
@@ -458,7 +474,11 @@ fn start() -> Result<()> {
                 return;
             }
             if let Ok(a) = serde_json::from_str::<Action>(req.body()) {
-                if a.op == "testNotice" {
+                if a.op == "openLog" {
+                    if let Err(e) = diagnostics::open() {
+                        platform::error(&e);
+                    }
+                } else if a.op == "testNotice" {
                     let _ = check.send_event(Signal::Test(a.sound));
                 } else if a.op == "cancel" {
                     stop.store(true, Ordering::Release)
@@ -470,7 +490,12 @@ fn start() -> Result<()> {
         })
         .with_html(html)
         .build(&window)
+        .inspect_err(|e| match e {
+            wry::Error::Io(err) => diagnostics::failure("webview.create.failed", err),
+            _ => diagnostics::event("webview.create.failed"),
+        })
         .map_err(|e| format!("Ошибка WebView2. {e}"))?;
+    diagnostics::event("app.ready");
     let mut closing = false;
     event_loop.run(move |mut event, _, flow| {
         let t = Instant::now();
@@ -573,7 +598,6 @@ mod tests {
         let archive = transfer::Archive::from_accounts(&[add], &incoming).unwrap();
         let mut manager = Manager {
             p,
-            cli: None,
             accounts: vec![],
             owner: 0,
             pending_import: Some(archive),

@@ -1,4 +1,4 @@
-use crate::{Result, stopped};
+use crate::{Result, diagnostics, stopped};
 use std::{
     ffi::OsString,
     io,
@@ -14,7 +14,9 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_NO_MORE_FILES, ERROR_SUCCESS, FILETIME, INVALID_HANDLE_VALUE},
+    Foundation::{
+        ERROR_ACCESS_DENIED, ERROR_NO_MORE_FILES, ERROR_SUCCESS, FILETIME, INVALID_HANDLE_VALUE,
+    },
     Storage::Packaging::Appx::{
         GetApplicationUserModelId, GetPackagePathByFullName, GetPackagesByPackageFamily,
     },
@@ -45,38 +47,68 @@ fn text(wide: &[u16]) -> &[u16] {
 }
 
 // Query the installed Store package without starting a PowerShell process.
-pub fn installed_cli() -> Option<PathBuf> {
+pub fn installed_clis() -> Result<Vec<PathBuf>> {
+    const DENIED: &str = "Windows отказала в доступе к пакету Codex (os error 5). Дождитесь окончания обновления Codex и нажмите F5.";
+    let mut denied = false;
+    let mut candidates = Vec::new();
     let family: Vec<u16> = FAMILY.encode_utf16().chain([0]).collect();
     let mut names = [null_mut(); 16];
     let mut count = names.len() as u32;
     let mut storage = [0u16; 2048];
     let mut length = storage.len() as u32;
     unsafe {
-        if GetPackagesByPackageFamily(
+        match GetPackagesByPackageFamily(
             family.as_ptr(),
             &mut count,
             names.as_mut_ptr(),
             &mut length,
             storage.as_mut_ptr(),
-        ) != ERROR_SUCCESS
-        {
-            return None;
+        ) {
+            ERROR_SUCCESS => (),
+            ERROR_ACCESS_DENIED => {
+                diagnostics::failure(
+                    "cli.enumerate.failed",
+                    &io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32),
+                );
+                return Err(DENIED.into());
+            }
+            _ => return Ok(candidates),
         }
         let mut path = vec![0u16; 32768];
         for name in names.into_iter().take(count as usize) {
             let mut size = path.len() as u32;
-            if !name.is_null()
-                && GetPackagePathByFullName(name, &mut size, path.as_mut_ptr()) == ERROR_SUCCESS
-            {
-                let cli = PathBuf::from(OsString::from_wide(text(&path)))
-                    .join(r"app\resources\codex.exe");
-                if cli.is_absolute() && cli.is_file() {
-                    return Some(cli);
+            if name.is_null() {
+                continue;
+            }
+            let status = GetPackagePathByFullName(name, &mut size, path.as_mut_ptr());
+            if status != ERROR_SUCCESS {
+                diagnostics::failure(
+                    "cli.package_path.failed",
+                    &io::Error::from_raw_os_error(status as i32),
+                );
+                denied |= status == ERROR_ACCESS_DENIED;
+                continue;
+            }
+            let cli =
+                PathBuf::from(OsString::from_wide(text(&path))).join(r"app\resources\codex.exe");
+            // Metadata access may be restricted even when execution is allowed.
+            if cli.is_absolute()
+                && match cli.metadata() {
+                    Ok(m) => m.is_file(),
+                    Err(e) => {
+                        diagnostics::failure("cli.metadata.failed", &e);
+                        e.kind() == io::ErrorKind::PermissionDenied
+                    }
                 }
+            {
+                candidates.push(cli);
             }
         }
     }
-    None
+    if candidates.is_empty() && denied {
+        return Err(DENIED.into());
+    }
+    Ok(candidates)
 }
 
 fn session(pid: u32) -> Option<u32> {
@@ -263,8 +295,10 @@ impl Shutdown {
 
 pub fn close_and_wait(cancel: &AtomicBool, inform: &impl Fn(&str)) -> Result<()> {
     stopped(cancel)?;
+    diagnostics::event("desktop.check");
     let current = activity()?;
     if let Some(target) = current.root() {
+        diagnostics::event("desktop.close");
         inform("closing");
         if let Some(request) = Shutdown::prepare(target) {
             stopped(cancel)?;
@@ -278,6 +312,7 @@ pub fn close_and_wait(cancel: &AtomicBool, inform: &impl Fn(&str)) -> Result<()>
         stopped(cancel)?;
         if !running()? {
             if clear {
+                diagnostics::event("desktop.closed");
                 return Ok(());
             }
             clear = true;
@@ -285,6 +320,7 @@ pub fn close_and_wait(cancel: &AtomicBool, inform: &impl Fn(&str)) -> Result<()>
             clear = false;
             if !notified && start.elapsed() >= Duration::from_millis(900) {
                 inform("waiting");
+                diagnostics::event("desktop.wait");
                 notified = true;
             }
         }
@@ -296,6 +332,7 @@ pub fn close_and_wait(cancel: &AtomicBool, inform: &impl Fn(&str)) -> Result<()>
             100
         }));
     }
+    diagnostics::event("desktop.timeout");
     Err("Codex всё ещё работает. Выйдите через меню приложения и закройте Codex CLI.".into())
 }
 
@@ -335,7 +372,10 @@ mod tests {
     #[ignore = "Read-only detection of the running Windows Store app, never sends a close request"]
     fn detect_desktop() {
         let start = Instant::now();
-        assert!(installed_cli().is_some(), "Windows package missing");
+        assert!(
+            !installed_clis().unwrap().is_empty(),
+            "Windows package missing"
+        );
         println!("CLI discovery: {:?}", start.elapsed());
         let state = activity().unwrap();
         println!(

@@ -428,8 +428,10 @@ function saveAlerts(){
   request('alerts',{alerts});
 }
 function settings(){
+  const diagnostics=preview?'':'<div class="flex diagnostics"><span class="grow">Диагностика <span class="sub">debug.log</span></span>'+
+    button('openLog','Открыть журнал','border small','arrow')+'</div>';
   modal('Настройки','<label for="minutes">Обновлять лимиты</label><select class="text" id="minutes">'+[1,5,15,30,0].map(t=>'<option value="'+t+'">'+(t?t===1?'Каждую минуту':'Каждые '+t+' минут':'Только вручную')+'</option>').join('')+
-    '</select><label class="check"><input type="checkbox" id="hide" '+(prefs.privacy?'checked':'')+'>Скрыть имена и адреса</label><p class="sub">Данные об остатке запрашиваются через Codex. Время сброса указано по местному времени.</p>',
+    '</select><label class="check"><input type="checkbox" id="hide" '+(prefs.privacy?'checked':'')+'>Скрыть имена и адреса</label><p class="sub">Данные об остатке запрашиваются через Codex. Время сброса указано по местному времени.</p>'+diagnostics,
     button('alerts','Уведомления','border','bell')+closeBtn+button('save','Сохранить','primary'));
   $('minutes').value=prefs.interval??5;
 }
@@ -439,6 +441,10 @@ function details(r){
   tick();
 }
 function dispatch(act,btn){
+  if(act==='openLog'){
+    if(!preview)window.ipc.postMessage('{"op":"openLog"}');
+    return;
+  }
   if(act==='copyLink'&&busy==='add'){
     const field=$('loginLink');
     if(!field?.value)return;

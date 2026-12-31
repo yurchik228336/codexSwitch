@@ -1,4 +1,4 @@
-use crate::{Result, platform, stopped};
+use crate::{Result, diagnostics, platform, stopped};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -47,30 +47,40 @@ impl Drop for Server<'_> {
 }
 
 impl<'a> Server<'a> {
-    fn start(cli: &Path, home: &Path, isolated: bool, cancel: &'a AtomicBool) -> Result<Self> {
+    fn start(
+        cli: &platform::Cli,
+        home: &Path,
+        isolated: bool,
+        cancel: &'a AtomicBool,
+    ) -> Result<Self> {
         stopped(cancel)?;
-        let mut cmd = platform::hidden(cli);
-        cmd.env("CODEX_HOME", home).current_dir(home).args([
-            "app-server",
-            "--stdio",
-            "-c",
-            "features.plugins=false",
-            "-c",
-            "features.apps=false",
-            "-c",
-            "features.remote_plugin=false",
-            "-c",
-            "features.shell_snapshot=false",
-        ]);
-        if isolated {
-            cmd.args(["-c", r#"cli_auth_credentials_store="file""#]);
-        }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Не удалось запустить Codex App Server. {e}"))?;
+        diagnostics::event(if isolated {
+            "server.start.secondary"
+        } else {
+            "server.start.main"
+        });
+        let mut child = cli.start(|path| {
+            let mut cmd = platform::hidden(path);
+            cmd.env("CODEX_HOME", home).current_dir(home).args([
+                "app-server",
+                "--stdio",
+                "-c",
+                "features.plugins=false",
+                "-c",
+                "features.apps=false",
+                "-c",
+                "features.remote_plugin=false",
+                "-c",
+                "features.shell_snapshot=false",
+            ]);
+            if isolated {
+                cmd.args(["-c", r#"cli_auth_credentials_store="file""#]);
+            }
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+        })?;
         let (tx, receiver) = mpsc::channel();
         let out = child.stdout.take().unwrap();
         thread::spawn(move || {
@@ -98,17 +108,20 @@ impl<'a> Server<'a> {
     }
     fn send(&mut self, msg: Value) -> Result<()> {
         writeln!(self.child.stdin.as_mut().unwrap(), "{msg}")
+            .inspect_err(|e| diagnostics::failure("server.stdin.failed", e))
             .map_err(|_| "Соединение с Codex прервано.".into())
     }
     fn read(&self, until: Instant) -> Result<Value> {
         loop {
             stopped(self.cancel)?;
             if Instant::now() >= until {
+                diagnostics::event("server.timeout");
                 return Err("Codex не ответил вовремя. Повторите попытку.".into());
             }
             match self.receiver.recv_timeout(Duration::from_millis(150)) {
                 Ok(v) => return Ok(v),
                 Err(RecvTimeoutError::Disconnected) => {
+                    diagnostics::event("server.disconnected");
                     return Err(
                         "Codex App Server завершился. Проверьте версию и настройки Codex.".into(),
                     );
@@ -117,7 +130,8 @@ impl<'a> Server<'a> {
             }
         }
     }
-    fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+    fn call(&mut self, method: &'static str, params: Value) -> Result<Value> {
+        diagnostics::event(method);
         self.next += 1;
         self.send(json!({"method":method,"params":params,"id":self.next}))?;
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -127,6 +141,7 @@ impl<'a> Server<'a> {
                 continue;
             }
             if let Some(err) = reply.get("error") {
+                diagnostics::event("rpc.rejected");
                 // Never pass through untrusted server messages or login URLs.
                 let why = err["message"].as_str().unwrap_or("").to_ascii_lowercase();
                 let message = if [
@@ -333,7 +348,7 @@ impl Account {
     }
 }
 pub fn inspect(
-    cli: &Path,
+    cli: &platform::Cli,
     home: &Path,
     slot: &str,
     cancel: &AtomicBool,
@@ -376,7 +391,7 @@ pub fn inspect(
 }
 
 pub fn identify(
-    cli: &Path,
+    cli: &platform::Cli,
     home: &Path,
     isolated: bool,
     cancel: &AtomicBool,
@@ -384,7 +399,7 @@ pub fn identify(
     Server::start(cli, home, isolated, cancel)?.identity()
 }
 pub fn add(
-    cli: &Path,
+    cli: &platform::Cli,
     home: &Path,
     cancel: &AtomicBool,
     show_link: impl FnOnce(&str, u64),
@@ -395,7 +410,7 @@ pub fn add(
     }
     rpc.login(show_link)
 }
-pub fn logout(cli: &Path, home: &Path, key: &str, cancel: &AtomicBool) -> Result<()> {
+pub fn logout(cli: &platform::Cli, home: &Path, key: &str, cancel: &AtomicBool) -> Result<()> {
     let mut rpc = Server::start(cli, home, true, cancel)?;
     if rpc.identity()?.is_none_or(|a| a.key != key) {
         return Err("Профиль изменился. Обновите список.".into());

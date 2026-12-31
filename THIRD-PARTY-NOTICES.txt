@@ -1,4 +1,4 @@
-Codex Switch 1.2.1 — Third-party notices
+Codex Switch 1.2.3 — Third-party notices
 
 The following notices apply to third-party components of the Windows x64 build.
 Identical texts are grouped by component. These notices do not set a license for Codex Switch itself.

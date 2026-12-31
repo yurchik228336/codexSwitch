@@ -1,8 +1,8 @@
 use crate::{
     Result,
     alerts::Rules,
-    codex, desktop,
-    platform::{move_new, regular},
+    codex, desktop, diagnostics,
+    platform::{Cli, move_new, regular},
     stopped,
     transfer::Entry,
 };
@@ -51,7 +51,9 @@ fn valid(s: &str) -> bool {
 impl Profiles {
     pub fn new(main: PathBuf) -> Result<Self> {
         let root = main.join("switch-profiles");
-        fs::create_dir_all(&root).map_err(|_| "Не удалось создать каталог switch-profiles.")?;
+        fs::create_dir_all(&root)
+            .inspect_err(|e| diagnostics::failure("profiles.directory.failed", e))
+            .map_err(|_| "Не удалось создать каталог switch-profiles.")?;
         regular(&root, true)?;
         let lock = fs::OpenOptions::new()
             .create(true)
@@ -59,8 +61,10 @@ impl Profiles {
             .read(true)
             .write(true)
             .open(root.join("manager.lock"))
+            .inspect_err(|e| diagnostics::failure("profiles.lock_open.failed", e))
             .map_err(|_| "Не удалось открыть каталог менеджера.")?;
         lock.try_lock()
+            .inspect_err(|_| diagnostics::event("profiles.lock.failed"))
             .map_err(|_| "Codex Switch уже открыт. Перейдите к его окну.".to_owned())?;
         let prefs = fs::read(root.join("settings.json"))
             .ok()
@@ -78,6 +82,7 @@ impl Profiles {
         let s = serde_json::to_vec(&prefs).unwrap();
         fs::write(&tmp, s)
             .and_then(|_| fs::rename(tmp, self.root.join("settings.json")))
+            .inspect_err(|e| diagnostics::failure("settings.save.failed", e))
             .map_err(|_| "Не удалось сохранить настройки.")?;
         self.prefs = prefs;
         Ok(())
@@ -101,13 +106,17 @@ impl Profiles {
         }
         let auth = dir.join(AUTH);
         if regular(&auth, false)? {
-            fs::remove_file(auth).map_err(|_| "Не удалось удалить локальные данные входа.")?;
+            fs::remove_file(auth)
+                .inspect_err(|e| diagnostics::failure("profile.remove.failed", e))
+                .map_err(|_| "Не удалось удалить локальные данные входа.")?;
         }
         Ok(())
     }
     pub fn slots(&self) -> Result<Vec<String>> {
         let mut list = vec!["main".into()];
-        for e in fs::read_dir(&self.root).map_err(|_| "Не удалось открыть список профилей.")?
+        for e in fs::read_dir(&self.root)
+            .inspect_err(|e| diagnostics::failure("profiles.list.failed", e))
+            .map_err(|_| "Не удалось открыть список профилей.")?
         {
             let e = e.map_err(|_| "Не удалось проверить профили.")?;
             let slot = e.file_name().to_string_lossy().to_string();
@@ -130,9 +139,14 @@ impl Profiles {
     }
     fn check_store(&self) -> Result<()> {
         let cfg = self.main.join("config.toml");
-        if cfg.try_exists().map_err(|_| "Нет доступа к настройкам.")? {
-            let src =
-                fs::read_to_string(cfg).map_err(|_| "Не удалось прочитать параметры Codex.")?;
+        if cfg
+            .try_exists()
+            .inspect_err(|e| diagnostics::failure("config.access.failed", e))
+            .map_err(|_| "Нет доступа к настройкам.")?
+        {
+            let src = fs::read_to_string(cfg)
+                .inspect_err(|e| diagnostics::failure("config.read.failed", e))
+                .map_err(|_| "Не удалось прочитать параметры Codex.")?;
             let settings = toml::from_str::<toml::Table>(src.trim_start_matches('\u{feff}'))
                 .map_err(|_| "Проверьте синтаксис config.toml.")?;
             if let Some(v) = settings.get("cli_auth_credentials_store")
@@ -145,7 +159,7 @@ impl Profiles {
     }
     pub fn add(
         &self,
-        cli: &Path,
+        cli: &Cli,
         cancel: &AtomicBool,
         show_link: impl FnOnce(&str, u64),
     ) -> Result<String> {
@@ -156,7 +170,9 @@ impl Profiles {
             .as_nanos() as u64;
         let slot = format!("p-{id:016x}");
         let dir = self.root.join(&slot);
-        fs::create_dir(&dir).map_err(|_| "Не удалось создать профиль входа.")?;
+        fs::create_dir(&dir)
+            .inspect_err(|e| diagnostics::failure("profile.create.failed", e))
+            .map_err(|_| "Не удалось создать профиль входа.")?;
         codex::add(cli, &dir, cancel, show_link)?;
         if !regular(&dir.join(AUTH), false)? {
             return Err("Codex не сохранил файловый профиль.".into());
@@ -166,7 +182,7 @@ impl Profiles {
 
     pub fn activate(
         &self,
-        cli: &Path,
+        cli: &Cli,
         slot: &str,
         key: &str,
         current: Option<&str>,
@@ -186,6 +202,7 @@ impl Profiles {
         }
         desktop::close_and_wait(cancel, &inform)?;
         inform("checking");
+        diagnostics::event("switch.check");
         // The two profiles have independent Codex homes. Drop both helpers
         // before the final process check and before moving any file.
         let (candidate, live) = std::thread::scope(|scope| -> Result<_> {
@@ -216,6 +233,7 @@ impl Profiles {
         stopped(cancel)?;
         inform("switching");
         exchange(&self.main, &dir)?;
+        diagnostics::event("switch.verify");
         // Past this point cancellation must not interrupt verification or rollback.
         let verify = codex::identify(cli, &self.main, false, &AtomicBool::new(false));
         if let Ok(Some(active)) = verify
@@ -226,6 +244,7 @@ impl Profiles {
         if desktop::running()? {
             return Err("Codex запустился во время проверки. Проверьте текущий профиль.".into());
         }
+        diagnostics::event("switch.rollback");
         if live.is_some() {
             exchange(&self.main, &dir)?
         } else {
@@ -247,6 +266,7 @@ fn exchange(main: &Path, other: &Path) -> Result<()> {
     }
     move_new(&a, &stage)?;
     if let Err(e) = move_new(&b, &a) {
+        diagnostics::event("profile.restore_original");
         move_new(&stage, &a)?;
         return Err(e);
     }
@@ -256,6 +276,7 @@ fn exchange(main: &Path, other: &Path) -> Result<()> {
     Ok(())
 }
 fn recover(main: &Path, other: &Path) -> Result<()> {
+    diagnostics::event("profile.recover");
     let (a, b, stage) = (main.join(AUTH), other.join(AUTH), other.join(PENDING));
     match (regular(&a, false)?, regular(&b, false)?) {
         (false, true) => move_new(&stage, &a),
@@ -285,6 +306,42 @@ mod tests {
         exchange(&a, &b).unwrap();
         assert_eq!(fs::read(b.join(AUTH)).unwrap(), b"second");
         assert_eq!(fs::read(a.join("config.toml")).unwrap(), b"untouched");
+    }
+    #[test]
+    fn switch_survives_a_short_file_lock() {
+        use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
+        let (_t, a, b) = dirs();
+        let held = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(b.join(AUTH))
+            .unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(120));
+            drop(held);
+        });
+        let result = exchange(&a, &b);
+        release.join().unwrap();
+        result.unwrap();
+        assert_eq!(fs::read(a.join(AUTH)).unwrap(), b"second");
+        assert_eq!(fs::read(b.join(AUTH)).unwrap(), b"first");
+        assert!(!b.join(PENDING).exists());
+    }
+    #[test]
+    fn persistent_lock_rolls_back_without_overwriting() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let (_t, a, b) = dirs();
+        let held = fs::File::options()
+            .read(true)
+            .share_mode(0)
+            .open(b.join(AUTH))
+            .unwrap();
+        let err = exchange(&a, &b).unwrap_err();
+        drop(held);
+        assert!(err.contains("переместить файл профиля"));
+        assert_eq!(fs::read(a.join(AUTH)).unwrap(), b"first");
+        assert_eq!(fs::read(b.join(AUTH)).unwrap(), b"second");
+        assert!(!b.join(PENDING).exists());
     }
     #[test]
     fn interruptions() {

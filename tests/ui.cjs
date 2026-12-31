@@ -83,6 +83,24 @@ test('Switch preempts a refresh, uses the selected account and shows the shutdow
   assert.doesNotMatch(dialog.innerHTML,/data-act="cancel"/);
 });
 
+test('Opening the diagnostics log leaves refresh and unsaved settings intact and is hidden in demo',()=>{
+  for(const previewData of [undefined,()=>({})]){
+    const nodes={dialog:{open:true},minutes:{}};
+    const sent=[];
+    const ctx={
+      document:{getElementById:id=>nodes[id]},
+      window:{previewData,ipc:{postMessage:msg=>sent.push(JSON.parse(msg))}}
+    };
+    vm.runInNewContext(code.replace(/init\(\);$/,"busy='refresh';rows=[{error:'os error 5'}];"),ctx);
+    ctx.dispatch('settings');
+    assert.equal(nodes.dialog.innerHTML.includes('data-act="openLog"'),!previewData);
+    nodes.minutes.value=30;
+    ctx.dispatch('openLog');
+    assert.deepEqual(sent,previewData?[]:[{op:'openLog'}]);
+    assert.equal(nodes.minutes.value,30);
+    assert.ok(vm.runInNewContext("busy==='refresh' && prefs.interval===5 && !queued",ctx));
+  }
+});
 test('Quiet hours support midnight and reject incomplete times',()=>{
   for(const time of [0,1,480,1320,1439])assert.equal(ui.minutesOfDay(ui.timeValue(time)),time);
   for(const time of ['', '24:00', '11:60', '9:'])assert.equal(ui.minutesOfDay(time),null);
